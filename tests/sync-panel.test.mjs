@@ -252,7 +252,7 @@ const app = {
 
 const plugin = new PluginClass(app, {
 	id: 'diff-sync-webdav',
-	name: 'Diff Sync (WebDAV)',
+	name: 'Diff Sync',
 	version: '0.1.0',
 	minAppVersion: '1.4.0',
 	description: 'panel test',

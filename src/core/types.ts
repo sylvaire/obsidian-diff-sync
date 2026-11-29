@@ -33,6 +33,19 @@ export interface ScannedLocalFile {
 
 export type SyncPhase = 'scan' | 'plan' | 'download' | 'upload' | 'finalize' | 'gc';
 
+/** A deliberately enforced local quota; unlike a network error, the engine stops. */
+export class QuotaExceededError extends Error {
+	constructor(
+		message: string,
+		readonly kind: string,
+		readonly limit = 0,
+		readonly used = 0,
+	) {
+		super(message);
+		this.name = 'QuotaExceededError';
+	}
+}
+
 export interface SyncProgress {
 	phase: SyncPhase;
 	current: number;

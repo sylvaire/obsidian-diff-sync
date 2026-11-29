@@ -13,6 +13,7 @@ import { conflictCopyPath, normalizePath } from './paths';
 import { RemoteStore, VaultMismatchError } from './remote';
 import {
 	ChunkCache,
+	QuotaExceededError,
 	ScannedLocalFile,
 	SyncEngineOptions,
 	SyncProgress,
@@ -682,6 +683,9 @@ export async function runSync(store: RemoteStore, options: SyncEngineOptions): P
 			uploaded++;
 			ctx.progress('upload', uploaded, uploadList.length, path);
 		} catch (error) {
+			// A quota is an intentional stop: do not record one error per file and
+			// keep hammering the provider.
+			if (error instanceof QuotaExceededError) throw error;
 			const message = t('engine.error.uploadFailed', { path, error: errorMessage(error) });
 			ctx.summary.errors.push(message);
 			ctx.log(message, 'error');

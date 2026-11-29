@@ -2,7 +2,7 @@ import { utf8Decode, utf8Encode } from './bytes';
 import { seal, open } from './crypto';
 import { t } from './i18n';
 import { parseIndex, RemoteIndex, serializeIndex } from './manifest';
-import { WebDavClient, WebDavError } from './webdav';
+import { PutResult, RemoteClient, RemoteError } from './remote-client';
 
 export const META_FILE = 'meta.json';
 export const PLAIN_INDEX_FILE = 'index.json';
@@ -39,7 +39,7 @@ export class VaultMismatchError extends Error {
 }
 
 export interface RemoteStoreOptions {
-	client: WebDavClient;
+	client: RemoteClient;
 	/** `meta.json` contents for this remote root. */
 	meta: RemoteMeta;
 	key: CryptoKey | null;
@@ -54,7 +54,7 @@ export interface RemoteStoreOptions {
  *   <root>/lock.json            advisory sync lock
  */
 export class RemoteStore {
-	private readonly client: WebDavClient;
+	private readonly client: RemoteClient;
 	private readonly meta: RemoteMeta;
 	private readonly key: CryptoKey | null;
 	readonly concurrency: number;
@@ -76,7 +76,7 @@ export class RemoteStore {
 
 	// ---------------------------------------------------------------- bootstrap
 
-	static async readMeta(client: WebDavClient): Promise<RemoteMeta | null> {
+	static async readMeta(client: RemoteClient): Promise<RemoteMeta | null> {
 		const bytes = await client.get(client.urlFor(META_FILE));
 		if (!bytes) return null;
 		try {
@@ -94,8 +94,8 @@ export class RemoteStore {
 		}
 	}
 
-	static async writeMeta(client: WebDavClient, meta: RemoteMeta): Promise<void> {
-		await client.put(client.urlFor(META_FILE), utf8Encode(JSON.stringify(meta, null, 2)), {
+	static async writeMeta(client: RemoteClient, meta: RemoteMeta): Promise<PutResult> {
+		return client.put(client.urlFor(META_FILE), utf8Encode(JSON.stringify(meta, null, 2)), {
 			contentType: 'application/json',
 			// Refuse to clobber a different vault's metadata.
 			createOnly: true,
@@ -145,14 +145,22 @@ export class RemoteStore {
 			createOnly: etag === null,
 		});
 		if (!result.ok) return { ok: false, etag: null };
-		const head = await this.client.head(this.indexUrl);
-		return { ok: true, etag: head?.etag ?? null };
+		// Prefer the validator returned by the write; some backends (OneDrive)
+		// include it in the response body, saving a follow-up request.
+		const nextEtag = result.etag ?? (await this.client.head(this.indexUrl))?.etag ?? null;
+		return { ok: true, etag: nextEtag };
 	}
 
 	// ------------------------------------------------------------------- chunks
 
+	private get sharded(): boolean {
+		return this.client.chunkLayout !== 'flat';
+	}
+
 	private chunkUrl(id: string): string {
-		return this.client.urlFor(CHUNK_DIR, id.slice(0, 2), id);
+		return this.sharded
+			? this.client.urlFor(CHUNK_DIR, id.slice(0, 2), id)
+			: this.client.urlFor(CHUNK_DIR, id);
 	}
 
 	async getChunk(id: string): Promise<Uint8Array | null> {
@@ -163,17 +171,22 @@ export class RemoteStore {
 
 	async putChunk(id: string, plaintext: Uint8Array): Promise<void> {
 		const body = this.key ? await seal(this.key, plaintext, id) : plaintext;
-		// Collections are sharded by id prefix to keep directory listings sane.
-		const shard = this.client.urlFor(CHUNK_DIR, id.slice(0, 2));
-		await this.client.ensureCollection(shard);
-		let result: { ok: boolean; created: boolean };
+		// WebDAV shards chunk directories by id prefix to keep listings sane;
+		// OneDrive uses a flat layout so first sync does not create 256 folders.
+		const collection = this.sharded
+			? this.client.urlFor(CHUNK_DIR, id.slice(0, 2))
+			: this.client.urlFor(CHUNK_DIR);
+		let result: PutResult;
 		try {
+			await this.client.ensureCollection(collection);
 			result = await this.client.put(this.chunkUrl(id), body);
 		} catch (error) {
-			// A cached shard can disappear if the remote is edited externally.
-			// Re-probe the whole chain once before giving up.
-			if (!(error instanceof WebDavError) || error.status !== 409) throw error;
-			await this.client.ensureCollection(shard, true);
+			// A cached directory can disappear if the remote is edited
+			// externally (409 on WebDAV, 404 on Graph when the parent is gone).
+			if (!(error instanceof RemoteError) || (error.status !== 409 && error.status !== 404)) {
+				throw error;
+			}
+			await this.client.ensureCollection(collection, true);
 			result = await this.client.put(this.chunkUrl(id), body);
 		}
 		if (!result.ok) throw new Error(t('error.chunkUploadFailed', { id }));

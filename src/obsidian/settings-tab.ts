@@ -17,11 +17,24 @@ export class DiffSyncSettingTab extends PluginSettingTab {
 		return [
 			{
 				type: 'group',
-				heading: 'WebDAV',
+				heading: t('settings.group.connection'),
 				items: [
+					{
+						name: t('settings.backend'),
+						desc: t('settings.backend.desc'),
+						control: {
+							type: 'dropdown',
+							key: 'backend',
+							options: {
+								webdav: t('settings.backend.webdav'),
+								onedrive: t('settings.backend.onedrive'),
+							},
+						},
+					},
 					{
 						name: t('settings.serverUrl'),
 						desc: t('settings.serverUrl.desc'),
+						visible: () => settings.backend === 'webdav',
 						render: (row) => {
 							row.addText((text) => text
 								.setPlaceholder('https://dav.jianguoyun.com/dav/obsidian-sync')
@@ -34,11 +47,13 @@ export class DiffSyncSettingTab extends PluginSettingTab {
 					},
 					{
 						name: t('settings.username'),
+						visible: () => settings.backend === 'webdav',
 						control: { type: 'text', key: 'username' },
 					},
 					{
 						name: t('settings.password'),
 						desc: t('settings.password.desc'),
+						visible: () => settings.backend === 'webdav',
 						render: (row) => {
 							row.addText((text) => {
 								text.inputEl.type = 'password';
@@ -52,6 +67,7 @@ export class DiffSyncSettingTab extends PluginSettingTab {
 					{
 						name: t('settings.remoteDir'),
 						desc: t('settings.remoteDir.desc'),
+						visible: () => settings.backend === 'webdav',
 						render: (row) => {
 							row.addText((text) => text.setPlaceholder('diff-sync')
 								.setValue(settings.remoteDir).onChange(async (value) => {
@@ -59,6 +75,175 @@ export class DiffSyncSettingTab extends PluginSettingTab {
 									await save();
 								}));
 						},
+					},
+					// Custom app IDs are a developer-facing escape hatch. Keep the UI copy
+					// free of Azure setup steps; a working registration needs:
+					//   - a public client ("Allow public client flows" = Yes)
+					//   - http://localhost under "Mobile and desktop applications"
+					//   - Graph delegated scopes Files.ReadWrite.AppFolder (or
+					//     Files.ReadWrite.All), offline_access, and User.Read
+					{
+						name: t('settings.oneDrive.customClientId'),
+						desc: t('settings.oneDrive.customClientId.desc'),
+						visible: () => settings.backend === 'onedrive',
+						control: { type: 'toggle', key: 'oneDriveUseCustomClientId' },
+					},
+					{
+						name: t('settings.oneDrive.clientId'),
+						desc: t('settings.oneDrive.clientId.desc'),
+						visible: () => settings.backend === 'onedrive' && settings.oneDriveUseCustomClientId,
+						render: (row) => {
+							row.addText((text) => text
+								.setPlaceholder('00000000-0000-0000-0000-000000000000')
+								.setValue(settings.oneDriveClientId)
+								.onChange(async (value) => {
+									const next = value.trim();
+									if (next !== settings.oneDriveClientId) {
+										settings.oneDriveClientId = next;
+										await this.plugin.resetOneDriveTokens();
+									}
+									await save();
+									this.refreshDomState();
+								}));
+						},
+					},
+					{
+						name: t('settings.oneDrive.tenant'),
+						desc: t('settings.oneDrive.tenant.desc'),
+						visible: () => settings.backend === 'onedrive',
+						control: {
+							type: 'dropdown',
+							key: 'oneDriveTenant',
+							options: {
+								common: t('settings.oneDrive.tenant.personalAndWork'),
+								consumers: t('settings.oneDrive.tenant.consumers'),
+								organizations: t('settings.oneDrive.tenant.organizations'),
+							},
+						},
+					},
+					{
+						name: t('settings.oneDrive.scopeMode'),
+						desc: t('settings.oneDrive.scopeMode.desc'),
+						visible: () => settings.backend === 'onedrive',
+						control: {
+							type: 'dropdown',
+							key: 'oneDriveScopeMode',
+							options: {
+								appfolder: t('settings.oneDrive.scopeMode.appfolder'),
+								drive: t('settings.oneDrive.scopeMode.drive'),
+							},
+						},
+					},
+					{
+						name: t('settings.oneDrive.folder'),
+						desc: t('settings.oneDrive.folder.desc'),
+						visible: () => settings.backend === 'onedrive',
+						render: (row) => {
+							row.addText((text) => text.setPlaceholder('diff-sync')
+								.setValue(settings.oneDriveFolder).onChange(async (value) => {
+									settings.oneDriveFolder = value.trim() || 'diff-sync';
+									await save();
+								}));
+						},
+					},
+					{
+						name: t('settings.oneDrive.account'),
+						desc: settings.oneDriveAccount
+							? t('settings.oneDrive.signedIn', { account: settings.oneDriveAccount })
+							: t('settings.oneDrive.notSignedIn'),
+						visible: () => settings.backend === 'onedrive',
+						render: (row) => {
+							const signInLabel = settings.oneDriveRefreshToken
+								? t('settings.oneDrive.signInAgain')
+								: t('settings.oneDrive.signIn');
+							row.addButton((button) => button
+								.setButtonText(signInLabel)
+								.setCta()
+								.onClick(async () => {
+									button
+										.setDisabled(true)
+										.setButtonText(t('settings.oneDrive.signInRunning'));
+									try {
+										await this.plugin.startOneDriveSignIn();
+										this.update();
+									} catch (error) {
+										new Notice(
+											t('settings.oneDrive.signInFailed', {
+												detail: error instanceof Error ? error.message : String(error),
+											}),
+											12_000,
+										);
+									} finally {
+										button.setDisabled(false).setButtonText(signInLabel);
+									}
+								}));
+							if (!settings.oneDriveRefreshToken) {
+								row.addButton((button) => button
+									.setButtonText(t('settings.oneDrive.deviceCode'))
+									.onClick(async () => {
+										button
+											.setDisabled(true)
+											.setButtonText(t('settings.oneDrive.signInRunning'));
+										try {
+											await this.plugin.startOneDriveDeviceCodeSignIn();
+											this.update();
+										} catch (error) {
+											new Notice(
+												t('settings.oneDrive.signInFailed', {
+													detail: error instanceof Error ? error.message : String(error),
+												}),
+												12_000,
+											);
+										} finally {
+											button
+												.setDisabled(false)
+												.setButtonText(t('settings.oneDrive.deviceCode'));
+										}
+									}));
+							}
+							if (settings.oneDriveRefreshToken) {
+								row.addButton((button) => button
+									.setButtonText(t('settings.oneDrive.signOut'))
+									.setDestructive()
+									.onClick(async () => {
+										await this.plugin.signOutOneDrive();
+										this.update();
+									}));
+							}
+						},
+					},
+					{
+						name: t('settings.oneDrive.rateLimit'),
+						desc: t('settings.oneDrive.rateLimit.desc'),
+						visible: () => settings.backend === 'onedrive',
+						control: {
+							type: 'slider',
+							key: 'oneDriveRequestsPerMinute',
+							min: 30,
+							max: 1200,
+							step: 10,
+						},
+					},
+					{
+						name: t('settings.oneDrive.minInterval'),
+						desc: t('settings.oneDrive.minInterval.desc'),
+						visible: () => settings.backend === 'onedrive',
+						control: {
+							type: 'slider',
+							key: 'oneDriveMinRequestIntervalMs',
+							min: 0,
+							max: 1_000,
+							step: 10,
+						},
+					},
+					{
+						...this.numberSetting(
+							t('settings.oneDrive.dailyQuota'),
+							t('settings.oneDrive.dailyQuota.desc'),
+							'oneDriveDailyQuotaMb',
+							0,
+						),
+						visible: () => settings.backend === 'onedrive',
 					},
 					{
 						name: t('settings.test'),
@@ -248,6 +433,15 @@ export class DiffSyncSettingTab extends PluginSettingTab {
 						desc: t('settings.verboseLogging.desc'),
 						control: { type: 'toggle', key: 'verboseLogging' },
 					},
+					{
+						name: t('settings.openLog'),
+						desc: t('settings.openLog.desc'),
+						render: (row) => {
+							row.addButton((button) => button
+								.setButtonText(t('settings.openLog.button'))
+								.onClick(() => this.plugin.showLog()));
+						},
+					},
 				],
 			},
 			{
@@ -344,7 +538,27 @@ export class DiffSyncSettingTab extends PluginSettingTab {
 
 	async setControlValue(key: string, value: unknown): Promise<void> {
 		const settings = this.plugin.settings;
+		let resetOneDriveAuth = false;
 		switch (key) {
+			case 'backend':
+				if (value !== 'webdav' && value !== 'onedrive') return;
+				settings.backend = value;
+				break;
+			case 'oneDriveUseCustomClientId':
+				if (typeof value !== 'boolean') return;
+				if (settings.oneDriveUseCustomClientId !== value) resetOneDriveAuth = true;
+				settings.oneDriveUseCustomClientId = value;
+				break;
+			case 'oneDriveTenant':
+				if (value !== 'common' && value !== 'consumers' && value !== 'organizations') return;
+				if (settings.oneDriveTenant !== value) resetOneDriveAuth = true;
+				settings.oneDriveTenant = value;
+				break;
+			case 'oneDriveScopeMode':
+				if (value !== 'appfolder' && value !== 'drive') return;
+				if (settings.oneDriveScopeMode !== value) resetOneDriveAuth = true;
+				settings.oneDriveScopeMode = value;
+				break;
 			case 'conflictStrategy':
 				if (value !== 'time' && value !== 'size') return;
 				settings.conflictStrategy = value;
@@ -356,6 +570,9 @@ export class DiffSyncSettingTab extends PluginSettingTab {
 			case 'requestConcurrency':
 			case 'chunkSizeKb':
 			case 'historyLimit':
+			case 'oneDriveRequestsPerMinute':
+			case 'oneDriveMinRequestIntervalMs':
+			case 'oneDriveDailyQuotaMb':
 				if (typeof value !== 'number' || !Number.isFinite(value)) return;
 				settings[key] = value;
 				break;
@@ -372,13 +589,20 @@ export class DiffSyncSettingTab extends PluginSettingTab {
 				return;
 		}
 		await this.plugin.saveSettings();
+		if (resetOneDriveAuth) {
+			await this.plugin.resetOneDriveTokens();
+			this.update?.();
+		}
 		this.refreshDomState();
 	}
 
 	private numberSetting(
 		name: string,
 		desc: string,
-		key: Extract<keyof SyncSettings, 'autoSyncIntervalMinutes' | 'syncOnFileChangeDelayMs'>,
+		key: Extract<
+			keyof SyncSettings,
+			'autoSyncIntervalMinutes' | 'syncOnFileChangeDelayMs' | 'oneDriveDailyQuotaMb'
+		>,
 		minimum: number,
 		scale = 1,
 	): SettingDefinition {

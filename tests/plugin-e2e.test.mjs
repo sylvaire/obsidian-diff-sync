@@ -239,7 +239,7 @@ function loadPlugin(app) {
 	const PluginClass = moduleObj.exports.default ?? moduleObj.exports;
 	return new PluginClass(app, {
 		id: 'diff-sync-webdav',
-		name: 'Diff Sync (WebDAV)',
+		name: 'Diff Sync',
 		version: '0.1.0',
 		minAppVersion: '1.13.0',
 		description: 'e2e',

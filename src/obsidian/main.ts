@@ -16,13 +16,25 @@ import { PathFilter } from '../core/glob';
 import { HISTORY_DIR, historyPathFor, snapshotStamp, staleSnapshots } from '../core/history';
 import { localeFromLanguageTag, pluralSuffix, setLocale, t } from '../core/i18n';
 import { createEmptyState, parseState, SyncState } from '../core/manifest';
+import { OneDriveClient } from '../core/onedrive';
+import {
+	OneDriveAuth,
+	OneDriveAuthError,
+	OneDriveTokenState,
+	DEFAULT_ONEDRIVE_CLIENT_ID,
+} from '../core/onedrive-auth';
+import { OneDriveLoopback } from '../core/onedrive-loopback';
 import { RemoteMeta, RemoteStore, VaultMismatchError } from '../core/remote';
-import { SyncProgress, SyncSummary } from '../core/types';
+import { RemoteClient, RemoteError } from '../core/remote-client';
+import { QuotaExceededError, SyncProgress, SyncSummary } from '../core/types';
+import { OneDriveThrottleInfo } from '../core/onedrive-quota';
 import { errorMessage } from '../core/util';
-import { WebDavClient, WebDavError } from '../core/webdav';
+import { WebDavClient } from '../core/webdav';
 import { buildEncryptionConfig, unlockEncryption } from '../core/crypto';
 import { DiskChunkCache } from './chunk-cache';
 import { formatBytes, formatDuration } from './naming';
+import { OneDriveCodeModal, OneDriveRedirectModal } from './onedrive-modal';
+import { LogModal } from './log-modal';
 import { chunkerConfigFor, isConfigured, normalizeSettings, SyncSettings } from './settings';
 import { DiffSyncSettingTab } from './settings-tab';
 import { obsidianTransport } from './transport';
@@ -52,6 +64,8 @@ export default class DiffSyncPlugin extends Plugin {
 	private panel: SyncPanelView | null = null;
 	private intervalId: number | null = null;
 	private lastIntervalSync = 0;
+	private lastThrottleNotice = 0;
+	private usageSaveTimer: number | null = null;
 
 	async onload(): Promise<void> {
 		// Follow Obsidian's language; anything other than Chinese gets English.
@@ -131,6 +145,7 @@ export default class DiffSyncPlugin extends Plugin {
 	onunload(): void {
 		this.cancelSync();
 		if (this.eventTimer) window.clearTimeout(this.eventTimer);
+		this.flushOneDriveUsage();
 		this.statusEl?.remove();
 		this.statusEl = null;
 		this.panel = null;
@@ -181,15 +196,12 @@ export default class DiffSyncPlugin extends Plugin {
 	}
 
 	showLog(): void {
-		const lines = this.getLog().slice(-150);
+		const lines = this.getLog();
 		if (lines.length === 0) {
 			new Notice(t('notice.noLog'));
 			return;
 		}
-		const text = lines
-			.map((line) => `${new Date(line.at).toLocaleTimeString()} [${line.level}] ${line.message}`)
-			.join('\n');
-		new Notice(text, 20_000);
+		new LogModal(this.app, lines).open();
 	}
 
 	/**
@@ -302,6 +314,7 @@ export default class DiffSyncPlugin extends Plugin {
 		} finally {
 			this.syncing = false;
 			this.abortController = null;
+			this.flushOneDriveUsage();
 			this.log(t('log.syncFinished', { duration: formatDuration(Date.now() - startedAt) }));
 			this.panel?.setSyncing(false);
 		}
@@ -388,15 +401,7 @@ export default class DiffSyncPlugin extends Plugin {
 	// ----------------------------------------------------------------- connect
 
 	private async connect(): Promise<{ store: RemoteStore; meta: RemoteMeta }> {
-		const client = new WebDavClient(
-			{
-				baseUrl: this.settings.serverUrl,
-				username: this.settings.username,
-				password: this.settings.password,
-				rootDir: this.settings.remoteDir || 'diff-sync',
-			},
-			obsidianTransport,
-		);
+		const client = this.createRemoteClient();
 
 		let meta = await RemoteStore.readMeta(client);
 
@@ -639,8 +644,29 @@ export default class DiffSyncPlugin extends Plugin {
 		return this.chunkCache;
 	}
 
-	async testConnection(): Promise<string> {
-		const client = new WebDavClient(
+	// ---------------------------------------------------------------- oneDrive
+
+	private createRemoteClient(): RemoteClient {
+		if (this.settings.backend === 'onedrive') {
+			return new OneDriveClient({
+				scopeMode: this.settings.oneDriveScopeMode,
+				driveFolder: this.settings.oneDriveFolder || 'diff-sync',
+				auth: this.createOneDriveAuth(),
+				transport: obsidianTransport,
+				quota: {
+					requestsPerMinute: this.settings.oneDriveRequestsPerMinute,
+					minRequestIntervalMs: this.settings.oneDriveMinRequestIntervalMs,
+					dailyBytes: this.settings.oneDriveDailyQuotaMb * 1024 * 1024,
+					usage: {
+						day: this.settings.oneDriveUsageDay,
+						bytes: this.settings.oneDriveUsageBytes,
+					},
+					onUsage: (usage) => this.saveOneDriveUsage(usage),
+					onThrottle: (info) => this.handleOneDriveThrottle(info),
+				},
+			});
+		}
+		return new WebDavClient(
 			{
 				baseUrl: this.settings.serverUrl,
 				username: this.settings.username,
@@ -649,6 +675,164 @@ export default class DiffSyncPlugin extends Plugin {
 			},
 			obsidianTransport,
 		);
+	}
+
+	private oneDriveClientId(): string {
+		return this.settings.oneDriveUseCustomClientId
+			? this.settings.oneDriveClientId.trim()
+			: DEFAULT_ONEDRIVE_CLIENT_ID;
+	}
+
+	private createOneDriveAuth(): OneDriveAuth {
+		return new OneDriveAuth({
+			clientId: this.oneDriveClientId(),
+			tenant: this.settings.oneDriveTenant,
+			scopeMode: this.settings.oneDriveScopeMode,
+			transport: obsidianTransport,
+			get: () => this.oneDriveTokenState(),
+			save: (state) => this.saveOneDriveTokenState(state),
+		});
+	}
+
+	private oneDriveTokenState(): OneDriveTokenState | null {
+		const settings = this.settings;
+		if (!settings.oneDriveRefreshToken) return null;
+		return {
+			accessToken: settings.oneDriveAccessToken,
+			refreshToken: settings.oneDriveRefreshToken,
+			expiresAt: settings.oneDriveTokenExpiry,
+			account: settings.oneDriveAccount,
+		};
+	}
+
+	private async saveOneDriveTokenState(state: OneDriveTokenState | null): Promise<void> {
+		if (state) {
+			this.settings.oneDriveRefreshToken = state.refreshToken;
+			this.settings.oneDriveAccessToken = state.accessToken;
+			this.settings.oneDriveTokenExpiry = state.expiresAt;
+			this.settings.oneDriveAccount = state.account;
+		} else {
+			this.settings.oneDriveRefreshToken = '';
+			this.settings.oneDriveAccessToken = '';
+			this.settings.oneDriveTokenExpiry = 0;
+			this.settings.oneDriveAccount = '';
+		}
+		await this.saveData(this.settings);
+	}
+
+	private saveOneDriveUsage(usage: { day: string; bytes: number }): void {
+		this.settings.oneDriveUsageDay = usage.day;
+		this.settings.oneDriveUsageBytes = usage.bytes;
+		if (this.usageSaveTimer) return;
+		this.usageSaveTimer = window.setTimeout(() => {
+			this.usageSaveTimer = null;
+			void this.saveData(this.settings);
+		}, 5_000);
+	}
+
+	private flushOneDriveUsage(): void {
+		if (!this.usageSaveTimer) return;
+		window.clearTimeout(this.usageSaveTimer);
+		this.usageSaveTimer = null;
+		void this.saveData(this.settings);
+	}
+
+	private handleOneDriveThrottle(info: OneDriveThrottleInfo): void {
+		const now = Date.now();
+		if (now - this.lastThrottleNotice < 10_000) return;
+		this.lastThrottleNotice = now;
+		const seconds = Math.max(1, Math.ceil(info.waitMs / 1_000));
+		const message = t('notice.oneDriveThrottled', { seconds });
+		this.log(message, 'warn');
+		this.setStatus(t('status.oneDriveThrottled', { seconds }));
+		this.panel?.setStatus(
+			t('status.oneDriveThrottled', { seconds }),
+			t('notice.oneDriveThrottleReason'),
+		);
+		new Notice(
+			`${message}\n${t('notice.oneDriveThrottleReason')}\n${t('notice.oneDriveThrottleHint')}`,
+			15_000,
+		);
+	}
+
+	/** Browser redirect sign-in: authorization code + PKCE + localhost loopback. */
+	async startOneDriveSignIn(): Promise<string> {
+		if (!this.oneDriveClientId()) {
+			throw new OneDriveAuthError(t('onedrive.error.missingClientId'), 'missing_client_id');
+		}
+		const auth = this.createOneDriveAuth();
+		const loopback = await OneDriveLoopback.start();
+		let modal: OneDriveRedirectModal | null = null;
+		try {
+			const request = await auth.beginAuthorization(loopback.redirectUri);
+			modal = new OneDriveRedirectModal(this.app, request.url, () => loopback.cancel());
+			modal.open();
+			this.openAuthUrl(request.url);
+			const { code, state } = await loopback.waitForCode(5 * 60_000);
+			const tokens = await auth.completeAuthorization({
+				code,
+				state,
+				expectedState: request.state,
+				codeVerifier: request.codeVerifier,
+				redirectUri: loopback.redirectUri,
+			});
+			modal.close();
+			new Notice(t('onedrive.modal.success', { account: tokens.account }));
+			return tokens.account;
+		} catch (error) {
+			modal?.close();
+			if (isAbortError(error)) return '';
+			throw error;
+		} finally {
+			loopback.close();
+		}
+	}
+
+	/** Fallback for app registrations without a localhost redirect URI. */
+	async startOneDriveDeviceCodeSignIn(): Promise<string> {
+		if (!this.oneDriveClientId()) {
+			throw new OneDriveAuthError(t('onedrive.error.missingClientId'), 'missing_client_id');
+		}
+		const auth = this.createOneDriveAuth();
+		const info = await auth.startDeviceCode();
+		const controller = new AbortController();
+		const modal = new OneDriveCodeModal(this.app, info, () => controller.abort());
+		modal.open();
+		try {
+			const state = await auth.poll(info, controller.signal);
+			modal.close();
+			new Notice(t('onedrive.modal.success', { account: state.account }));
+			return state.account;
+		} catch (error) {
+			modal.close();
+			if (isAbortError(error)) return '';
+			throw error;
+		}
+	}
+
+	/**
+	 * Open the Microsoft sign-in page exactly once.
+	 *
+	 * `window.open(..., 'noopener')` returns null even when the tab opens, so an
+	 * anchor fallback here would open a second tab. The redirect modal already
+	 * offers an "open page" button for the blocked-popup case.
+	 */
+	private openAuthUrl(url: string): void {
+		window.open(url, '_blank', 'noopener');
+	}
+
+	async signOutOneDrive(): Promise<void> {
+		await this.saveOneDriveTokenState(null);
+		new Notice(t('settings.oneDrive.signedOut'));
+	}
+
+	/** Silent token clear used when the client id / tenant / scope changes. */
+	async resetOneDriveTokens(): Promise<void> {
+		await this.saveOneDriveTokenState(null);
+	}
+
+	async testConnection(): Promise<string> {
+		const client = this.createRemoteClient();
 		await client.ensureCollection(client.rootUrl);
 		const probe = client.urlFor('.connection-test');
 		const written = await client.put(probe, new TextEncoder().encode('ok'), {
@@ -688,12 +872,17 @@ function toArrayBuffer(data: Uint8Array): ArrayBuffer {
 
 function describeSyncError(error: unknown): string {
 	if (error instanceof VaultMismatchError) return error.message;
-	if (error instanceof WebDavError) {
+	if (error instanceof QuotaExceededError) return error.message;
+	if (error instanceof RemoteError) {
 		return error.status === 0
 			? t('error.cannotConnect', { message: error.message })
 			: error.message;
 	}
 	return errorMessage(error);
+}
+
+function isAbortError(error: unknown): boolean {
+	return error instanceof Error && error.name === 'AbortError';
 }
 
 class PassphraseModal extends Modal {

@@ -2,3 +2,5 @@ node_modules/
 main.js
 tests/.build/
 *.log
+.obsidian-ui-test/
+.playwright-mcp/

@@ -1,7 +1,9 @@
 {
   "name": "obsidian-diff-sync",
-  "version": "0.1.7",
-  "description": "Content-defined-chunk differential sync for Obsidian over WebDAV",
+  "version": "0.2.0",
+  "description": "Content-defined-chunk differential sync for Obsidian over WebDAV and OneDrive",
+  "author": "sun xiao",
+  "repository": "github:sylvaire/obsidian-diff-sync",
   "main": "main.js",
   "type": "module",
   "scripts": {
@@ -9,12 +11,13 @@
     "build": "npm run typecheck && node esbuild.config.mjs",
     "build:test": "node esbuild.config.mjs --test",
     "typecheck": "tsc --noEmit",
-    "test": "npm run build && node tests/run-tests.mjs && node tests/i18n.test.mjs && node tests/plugin-load.test.mjs && node tests/sync-panel.test.mjs && node tests/plugin-e2e.test.mjs"
+    "test": "npm run build && node tests/run-tests.mjs && node tests/i18n.test.mjs && node tests/plugin-load.test.mjs && node tests/sync-panel.test.mjs && node tests/plugin-e2e.test.mjs && node tests/onedrive.test.mjs"
   },
   "keywords": [
     "obsidian",
     "sync",
     "webdav",
+    "onedrive",
     "delta"
   ],
   "license": "MIT",

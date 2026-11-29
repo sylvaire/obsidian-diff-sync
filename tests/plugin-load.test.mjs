@@ -300,7 +300,7 @@ const app = {
 
 const plugin = new pluginExport(app, {
 	id: 'diff-sync-webdav',
-	name: 'Diff Sync (WebDAV)',
+	name: 'Diff Sync',
 	version: '0.1.0',
 	minAppVersion: '1.4.0',
 	description: 'test',
@@ -333,6 +333,32 @@ await tab.setControlValue('conflictStrategy', 'size');
 assert.equal(plugin.data.conflictStrategy, 'size');
 await tab.setControlValue('conflictStrategy', 'invalid');
 assert.equal(plugin.settings.conflictStrategy, 'size');
+await tab.setControlValue('backend', 'onedrive');
+assert.equal(plugin.data.backend, 'onedrive');
+await tab.setControlValue('oneDriveScopeMode', 'drive');
+assert.equal(plugin.data.oneDriveScopeMode, 'drive');
+await tab.setControlValue('oneDriveTenant', 'consumers');
+assert.equal(plugin.data.oneDriveTenant, 'consumers');
+const customIdRow = rows.find((row) => row.control?.key === 'oneDriveUseCustomClientId');
+assert.ok(customIdRow, 'custom app id toggle exists');
+const openLogRow = rows.find((row) => row.name === '打开同步日志');
+assert.ok(openLogRow && typeof openLogRow.render === 'function', 'open log action exists');
+await tab.setControlValue('oneDriveUseCustomClientId', true);
+assert.equal(plugin.data.oneDriveUseCustomClientId, true);
+await tab.setControlValue('oneDriveUseCustomClientId', false);
+assert.equal(plugin.data.oneDriveUseCustomClientId, false);
+await tab.setControlValue('oneDriveRequestsPerMinute', 1000);
+assert.equal(plugin.data.oneDriveRequestsPerMinute, 1000);
+const rateRow = rows.find((row) => row.control?.key === 'oneDriveRequestsPerMinute');
+assert.equal(rateRow?.control?.max, 1200, 'rate limit slider allows 1000');
+await tab.setControlValue('oneDriveMinRequestIntervalMs', 80);
+assert.equal(plugin.data.oneDriveMinRequestIntervalMs, 80);
+await tab.setControlValue('oneDriveDailyQuotaMb', 100);
+assert.equal(plugin.data.oneDriveDailyQuotaMb, 100);
+await tab.setControlValue('backend', 'nope');
+assert.equal(plugin.data.backend, 'onedrive');
+await tab.setControlValue('backend', 'webdav');
+assert.equal(plugin.data.backend, 'webdav');
 const cache = plugin.getCache();
 const originalSize = cache.size;
 let cacheScans = 0;

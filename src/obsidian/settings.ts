@@ -1,13 +1,37 @@
 import { DEFAULT_CHUNKER, ChunkerConfig } from '../core/chunker';
 import { DEFAULT_EXCLUDE_PATTERNS } from '../core/glob';
+import { DEFAULT_ONEDRIVE_CLIENT_ID } from '../core/onedrive-auth';
 import type { ConflictStrategy } from '../core/types';
 import { DEFAULT_RETENTION } from '../core/history';
 
+export type SyncBackend = 'webdav' | 'onedrive';
+export type OneDriveScopeMode = 'appfolder' | 'drive';
+
 export interface SyncSettings {
+	backend: SyncBackend;
+
 	serverUrl: string;
 	username: string;
 	password: string;
 	remoteDir: string;
+
+	oneDriveUseCustomClientId: boolean;
+	oneDriveClientId: string;
+	oneDriveTenant: string;
+	oneDriveScopeMode: OneDriveScopeMode;
+	oneDriveFolder: string;
+	/** Refresh token is the durable credential; access token is a cache. */
+	oneDriveRefreshToken: string;
+	oneDriveAccessToken: string;
+	oneDriveTokenExpiry: number;
+	oneDriveAccount: string;
+
+	/** Client-side Graph quota. Daily quota 0 = unlimited. */
+	oneDriveRequestsPerMinute: number;
+	oneDriveMinRequestIntervalMs: number;
+	oneDriveDailyQuotaMb: number;
+	oneDriveUsageDay: string;
+	oneDriveUsageBytes: number;
 
 	/** End-to-end encryption. Passphrase is never persisted remotely. */
 	encryptionEnabled: boolean;
@@ -42,10 +66,28 @@ export interface SyncSettings {
 }
 
 export const DEFAULT_SETTINGS: SyncSettings = {
+	backend: 'webdav',
+
 	serverUrl: '',
 	username: '',
 	password: '',
 	remoteDir: 'diff-sync',
+
+	oneDriveUseCustomClientId: false,
+	oneDriveClientId: '',
+	oneDriveTenant: 'common',
+	oneDriveScopeMode: 'appfolder',
+	oneDriveFolder: 'diff-sync',
+	oneDriveRefreshToken: '',
+	oneDriveAccessToken: '',
+	oneDriveTokenExpiry: 0,
+	oneDriveAccount: '',
+
+	oneDriveRequestsPerMinute: 120,
+	oneDriveMinRequestIntervalMs: 50,
+	oneDriveDailyQuotaMb: 0,
+	oneDriveUsageDay: '',
+	oneDriveUsageBytes: 0,
 
 	encryptionEnabled: false,
 	encryptionSalt: '',
@@ -89,10 +131,52 @@ export function normalizeSettings(raw: unknown): SyncSettings {
 		return Math.min(max, Math.max(min, value));
 	};
 
+	settings.backend = input.backend === 'onedrive' ? 'onedrive' : 'webdav';
+
 	settings.serverUrl = str(input.serverUrl, settings.serverUrl).trim();
 	settings.username = str(input.username, settings.username);
 	settings.password = str(input.password, settings.password);
 	settings.remoteDir = str(input.remoteDir, settings.remoteDir).trim() || 'diff-sync';
+
+	settings.oneDriveUseCustomClientId = bool(
+		input.oneDriveUseCustomClientId,
+		settings.oneDriveUseCustomClientId,
+	);
+	settings.oneDriveClientId = str(input.oneDriveClientId, '').trim();
+	const tenant = str(input.oneDriveTenant, 'common').trim();
+	settings.oneDriveTenant =
+		tenant === 'consumers' || tenant === 'organizations' ? tenant : 'common';
+	settings.oneDriveScopeMode = input.oneDriveScopeMode === 'drive' ? 'drive' : 'appfolder';
+	settings.oneDriveFolder = str(input.oneDriveFolder, 'diff-sync').trim() || 'diff-sync';
+	settings.oneDriveRefreshToken = str(input.oneDriveRefreshToken, '');
+	settings.oneDriveAccessToken = str(input.oneDriveAccessToken, '');
+	settings.oneDriveTokenExpiry = num(input.oneDriveTokenExpiry, 0, 0, Number.MAX_SAFE_INTEGER);
+	settings.oneDriveAccount = str(input.oneDriveAccount, '');
+	settings.oneDriveRequestsPerMinute = num(
+		input.oneDriveRequestsPerMinute,
+		settings.oneDriveRequestsPerMinute,
+		30,
+		1200,
+	);
+	settings.oneDriveMinRequestIntervalMs = num(
+		input.oneDriveMinRequestIntervalMs,
+		settings.oneDriveMinRequestIntervalMs,
+		0,
+		1_000,
+	);
+	settings.oneDriveDailyQuotaMb = num(
+		input.oneDriveDailyQuotaMb,
+		settings.oneDriveDailyQuotaMb,
+		0,
+		102_400,
+	);
+	settings.oneDriveUsageDay = str(input.oneDriveUsageDay, '');
+	settings.oneDriveUsageBytes = num(
+		input.oneDriveUsageBytes,
+		0,
+		0,
+		Number.MAX_SAFE_INTEGER,
+	);
 
 	settings.conflictStrategy = input.conflictStrategy === 'size' ? 'size' : 'time';
 	settings.encryptionEnabled = bool(input.encryptionEnabled, settings.encryptionEnabled);
@@ -149,6 +233,12 @@ export function chunkerConfigFor(settings: SyncSettings): ChunkerConfig {
 }
 
 export function isConfigured(settings: SyncSettings): boolean {
+	if (settings.backend === 'onedrive') {
+		const clientId = settings.oneDriveUseCustomClientId
+			? settings.oneDriveClientId.trim()
+			: DEFAULT_ONEDRIVE_CLIENT_ID;
+		return Boolean(clientId && settings.oneDriveRefreshToken.trim());
+	}
 	return settings.serverUrl.trim().length > 0 && settings.remoteDir.trim().length > 0;
 }
 

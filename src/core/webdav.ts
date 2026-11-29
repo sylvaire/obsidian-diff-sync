@@ -1,5 +1,6 @@
 import { base64Encode } from './bytes';
 import { t } from './i18n';
+import { RemoteClient, PutOptions, PutResult, RemoteError } from './remote-client';
 import { sleep } from './util';
 
 export interface WebDavConfig {
@@ -41,26 +42,15 @@ export interface HttpRequest {
  */
 export type HttpTransport = (request: HttpRequest) => Promise<HttpResponse>;
 
-export class WebDavError extends Error {
-	constructor(
-		message: string,
-		readonly status: number,
-		readonly url: string,
-	) {
-		super(message);
+export class WebDavError extends RemoteError {
+	constructor(message: string, status: number, url: string) {
+		super(message, status, url);
 		this.name = 'WebDavError';
 	}
 
-	get notFound(): boolean {
-		return this.status === 404;
-	}
-
-	get preconditionFailed(): boolean {
-		return this.status === 412;
-	}
-
-	get unauthorized(): boolean {
-		return this.status === 401 || this.status === 403;
+	/** Kept for call sites that name the failing resource a URL. */
+	get url(): string {
+		return this.target ?? '';
 	}
 }
 
@@ -71,7 +61,7 @@ const THROTTLE_RETRIES = 8;
 /** Modest pacing by default: cheap for fast servers, enough to avoid bursts. */
 const DEFAULT_MIN_INTERVAL_MS = 120;
 
-export class WebDavClient {
+export class WebDavClient implements RemoteClient {
 	private authHeader: string;
 	/** Set once a conditional PUT has been observed to work (or not). */
 	private conditionalWrites: boolean | null = null;
@@ -273,8 +263,8 @@ export class WebDavClient {
 	async put(
 		url: string,
 		body: Uint8Array,
-		options: { ifMatch?: string | null; contentType?: string; createOnly?: boolean } = {},
-	): Promise<{ ok: boolean; created: boolean }> {
+		options: PutOptions = {},
+	): Promise<PutResult> {
 		const headers: Record<string, string> = {
 			'Content-Type': options.contentType ?? 'application/octet-stream',
 		};
@@ -291,7 +281,11 @@ export class WebDavClient {
 			throw new WebDavError(`PUT ${url} -> ${response.status}`, response.status, url);
 		}
 		if (options.ifMatch || options.createOnly) this.conditionalWrites = true;
-		return { ok: true, created: response.status === 201 };
+		return {
+			ok: true,
+			created: response.status === 201,
+			etag: normalizeEtag(response.headers['etag'] ?? null),
+		};
 	}
 
 	async delete(url: string): Promise<boolean> {

@@ -1,10 +1,10 @@
-# Diff Sync (WebDAV)
+# Diff Sync
 
 [English documentation](README.md)
 
-Obsidian 差分同步插件：通过 WebDAV 只传输**发生变化的数据块**，并保留冲突双方的内容。
+Obsidian 差分同步插件：通过 WebDAV 或 Microsoft OneDrive 只传输**发生变化的数据块**，并保留冲突双方的内容。
 
-支持坚果云、Nextcloud、ownCloud、Synology、群晖、自建 WebDAV 等。
+支持坚果云、Nextcloud、ownCloud、Synology、群晖、自建 WebDAV，以及个人/工作 OneDrive 账号。
 
 ## 特性
 
@@ -17,6 +17,7 @@ Obsidian 差分同步插件：通过 WebDAV 只传输**发生变化的数据块*
 | **可选端到端加密** | AES-256-GCM，口令派生密钥（PBKDF2 210k），服务端只看到密文 |
 | **本地历史快照** | 覆盖下载前把旧版本存入 `.diff-sync-history/`，默认保留 20 份 |
 | **双语界面** | 跟随 Obsidian 语言：中文环境显示中文，其他环境默认英文 |
+| **双后端** | WebDAV 与 OneDrive 可切换，差分/冲突/加密逻辑完全一致 |
 
 ## 安装
 
@@ -30,19 +31,21 @@ Obsidian 差分同步插件：通过 WebDAV 只传输**发生变化的数据块*
    <你的库>/.obsidian/plugins/diff-sync-webdav/
    ```
 
-2. 在 Obsidian 中打开 **设置 → 第三方插件**，点 **刷新**，然后启用 **Diff Sync (WebDAV)**。
+2. 在 Obsidian 中打开 **设置 → 第三方插件**，点 **刷新**，然后启用 **Diff Sync**。
 
 ### 从源码构建
 
 ```bash
 npm install
 npm run build      # 产出 main.js
-npm test           # 24 个核心测试 + 插件加载测试 + 端到端测试
+npm test           # 核心 + 插件加载 + 端到端 + OneDrive 测试
 ```
 
 ## 配置
 
-打开 **设置 → Diff Sync (WebDAV)**：
+打开 **设置 → Diff Sync**，先在「连接 → 同步后端」选择 **WebDAV** 或 **OneDrive**。
+
+### WebDAV
 
 | 选项 | 示例 |
 | --- | --- |
@@ -77,6 +80,50 @@ npm test           # 24 个核心测试 + 插件加载测试 + 端到端测试
 
 服务器地址形如 `https://your.cloud/remote.php/dav/files/<用户名>/obsidian`。
 
+### OneDrive
+
+默认使用插件内置的 Azure 应用注册，直接登录即可，不需要自己创建。只有想使用自己的应用注册时才需要下面的步骤：先在插件设置里开启 **「使用自定义应用 ID」**。
+
+内置应用注册由插件作者维护。所有使用它的用户共享同一个应用级请求配额，频繁的大量同步可能影响其他用户。如果你需要独立的限流额度，或内置注册失效，请开启 **「使用自定义应用 ID」**。工作或学校账号可能需要管理员先批准该应用才能登录。
+
+#### 自定义应用 ID（可选）
+
+OneDrive 使用 OAuth 2.0 授权码 + PKCE 登录（设备码作为备用）。使用自定义应用时，需要你自己创建一个免费的 Azure 应用注册（插件无法代建）：
+
+1. 打开 Microsoft Entra 管理中心 → **应用注册** → **新注册**。
+2. 选择需要的账号类型（个人、工作/学校或两者）。创建时可以先不填重定向 URI，下一步再添加。
+3. 在 **身份验证** 中把 **允许公共客户端流** 设为 **是**，再到 **移动和桌面应用程序** → **重定向 URI** 添加 **http://localhost**。插件运行时随机选择本地端口，所以注册不带端口的 `http://localhost` 即可（Azure 对公共客户端会忽略端口）。
+4. 在 **API 权限** → **Microsoft Graph** → **委托的权限** 中添加：
+   - `Files.ReadWrite.AppFolder`（推荐的应用文件夹模式），或整盘指定文件夹模式所需的 `Files.ReadWrite.All`；
+   - `offline_access`；
+   - `User.Read`。
+   并授予同意。
+5. 复制 **应用程序(客户端) ID**。
+6. 回到插件设置：同步后端选 **OneDrive**。如果开启了「使用自定义应用 ID」，填入 Client ID；否则该输入框默认隐藏。选择账号类型、访问范围和远端文件夹。
+7. 点 **登录 OneDrive**：浏览器会打开 Microsoft 登录页，授权后自动跳回本地回调页，插件随即完成登录。如果应用注册里没有 localhost 重定向 URI，可点 **改用设备码登录**，手动输入弹窗里的代码。
+
+访问范围：
+
+- **应用文件夹（推荐）**：数据存放在 `Apps/<应用名>/<远端文件夹>`，只需要 `Files.ReadWrite.AppFolder`，权限最小。
+- **OneDrive 中的指定文件夹**：数据存放在网盘根目录下的指定文件夹，需要 `Files.ReadWrite.All`；应用文件夹在你的账号不可用时选它。
+
+内置应用只支持 **应用文件夹**。要用 **OneDrive 中的指定文件夹**，需要开启自定义应用 ID，并在该应用中授予 `Files.ReadWrite.All`。
+
+refresh token 以明文保存在插件本地 `data.json` 中；点 **退出登录** 会清空。修改 Client ID、账号类型或访问范围也会清空 token，需要重新登录。能读取该文件的人即可访问插件的远端文件夹。
+
+### 限流
+
+插件会保护共享的内置应用：限制每分钟请求数（默认 120）、保持请求最小间隔，并在 Microsoft 返回 429 时暂停所有并发请求。暂停时同步面板和通知会显示等待时间，之后自动继续。可选的每日流量上限（0 表示不限）达到后停止本次同步，下次继续并复用已上传分块。这些限制按设备生效，不是所有用户共享的全局配额。如果经常被限流，可开启「使用自定义应用 ID」，让限流算在你自己的应用上。
+
+## 隐私与网络访问
+
+Diff Sync 不包含遥测、统计、广告或自动更新机制，只会连接你配置的远端服务：
+
+- **WebDAV**：你填写的服务器地址。
+- **OneDrive**：登录使用 `login.microsoftonline.com`，文件操作使用 `graph.microsoft.com`，以及 Microsoft 返回的预签名下载地址。
+
+笔记和附件只会发送到该服务。WebDAV 密码和 OneDrive token 保存在插件本地的 `data.json` 中；OneDrive token 未加密存储，点 **退出登录** 会清除。插件不会把数据发送给作者或任何其他第三方。
+
 ## 使用
 
 ### 侧边栏同步面板
@@ -108,7 +155,7 @@ npm test           # 24 个核心测试 + 插件加载测试 + 端到端测试
 | 立即同步 | 普通同步，用 mtime 快速跳过未改文件 |
 | 完整重新扫描并同步 | 忽略 mtime 缓存，逐个文件重新哈希（怀疑状态错乱时用） |
 | 取消当前同步 | 中止进行中的同步 |
-| 显示同步日志 | 查看最近同步记录 |
+| 显示同步日志 | 查看最近同步记录（也可在 设置 → 高级 → 打开同步日志 中打开并复制） |
 | 清空本地分块缓存 | 释放磁盘空间，下次同步按需重传 |
 | 清空本地历史快照 | 删除 `.diff-sync-history/` |
 
@@ -130,7 +177,7 @@ npm test           # 24 个核心测试 + 插件加载测试 + 端到端测试
 
 ### 2. 传输
 
-每个块以 `hash(内容)` 命名，远端按 `chunks/<前2位>/<hash>` 存放。
+每个块以 `hash(内容)` 命名，远端按 `chunks/<前2位>/<hash>` 存放。OneDrive 后端改用扁平 `chunks/<hash>`，避免首次同步创建大量分片目录。
 
 同步时：
 
@@ -190,6 +237,9 @@ npm test           # 24 个核心测试 + 插件加载测试 + 端到端测试
 - **大文件首次同步**需要完整上传一次。
 - **WebDAV 条件写入**：部分服务端不实现 `If-Match`（坚果云即如此）。插件会检测并改用写后校验，安全性不降低，但并发时多一次索引读写。
 - **坚果云限流**：短时间大量请求会返回 503 并短暂封禁。插件会退避重试，但首次全库同步建议把并发数设为 2 并分批执行。
+- **OneDrive 工作/学校账号**：`Files.ReadWrite.AppFolder` 可能不可用，请改用「OneDrive 中的指定文件夹」模式。
+- **OneDrive 认证**：需要自备 Azure 应用注册并开启公共客户端流；refresh token 明文保存在本地。
+- **OneDrive 单文件大小**：简单上传上限 250 MB；超过请用 WebDAV，或把「最大文件大小」限制在 250 MB 以内。
 - 目前不做文件属性/权限同步，只同步文件内容。
 
 ## 开发
@@ -203,6 +253,10 @@ src/
     remote.ts    远端布局与加密封装
     crypto.ts    AES-GCM + PBKDF2
     manifest.ts  索引与状态的解析/校验
+    remote-client.ts 远端客户端接口（WebDAV / OneDrive）
+    onedrive.ts  OneDrive (Microsoft Graph) 客户端
+    onedrive-auth.ts 授权码/设备码登录与 refresh token
+    onedrive-loopback.ts 本地回环 OAuth 回调
   obsidian/      Obsidian 适配层
     main.ts      插件入口、命令、状态栏
     sync-panel.ts 右侧边栏同步面板
@@ -210,9 +264,12 @@ src/
     chunk-cache.ts   磁盘块缓存
     transport.ts     requestUrl 传输（绕过 CORS）
     settings-tab.ts  设置界面
+    onedrive-modal.ts 登录弹窗（授权码/设备码）
 tests/
   dav-server.mjs      测试用 WebDAV 服务器
+  onedrive-server.mjs 测试用 Graph/OAuth 服务器
   run-tests.mjs       核心集成测试（真实 HTTP）
+  onedrive.test.mjs   OneDrive 后端测试
   plugin-load.test.mjs 插件加载测试（stub Obsidian）
   plugin-e2e.test.mjs  真实 bundle 端到端测试
 ```
