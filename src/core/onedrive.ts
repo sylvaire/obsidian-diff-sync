@@ -227,7 +227,7 @@ export class OneDriveClient implements RemoteClient {
 				segment === '..' ||
 				segment.length > 255 ||
 				FORBIDDEN_SEGMENT_CHARS.test(segment) ||
-				/[\u0000-\u001f]/.test(segment) ||
+				hasControlCharacters(segment) ||
 				/[ .]$/.test(segment)
 			) {
 				throw new RemoteError(t('onedrive.error.path', { path }), 400, path);
@@ -443,6 +443,13 @@ export class OneDriveClient implements RemoteClient {
 			return response;
 		}
 	}
+}
+
+function hasControlCharacters(value: string): boolean {
+	for (let i = 0; i < value.length; i++) {
+		if (value.charCodeAt(i) < 0x20) return true;
+	}
+	return false;
 }
 
 function isRetryable(status: number): boolean {

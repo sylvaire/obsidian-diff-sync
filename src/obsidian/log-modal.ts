@@ -25,13 +25,8 @@ export class LogModal extends Modal {
 		contentEl.createEl('pre', { text, cls: 'diff-sync-log' });
 
 		const buttons = contentEl.createDiv({ cls: 'modal-button-container' });
-		buttons.createEl('button', { text: t('log.modal.copy') }).addEventListener('click', async () => {
-			try {
-				await navigator.clipboard.writeText(text);
-				new Notice(t('log.modal.copied'));
-			} catch {
-				new Notice(t('log.modal.copyFailed'));
-			}
+		buttons.createEl('button', { text: t('log.modal.copy') }).addEventListener('click', () => {
+			void copyText(text);
 		});
 		buttons
 			.createEl('button', { text: t('log.modal.close'), cls: 'mod-cta' })
@@ -47,4 +42,13 @@ function formatLog(lines: readonly LogLine[]): string {
 	return lines
 		.map((line) => `${new Date(line.at).toLocaleString()} [${line.level}] ${line.message}`)
 		.join('\n');
+}
+
+async function copyText(text: string): Promise<void> {
+	try {
+		await navigator.clipboard.writeText(text);
+		new Notice(t('log.modal.copied'));
+	} catch {
+		new Notice(t('log.modal.copyFailed'));
+	}
 }

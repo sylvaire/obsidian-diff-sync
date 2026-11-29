@@ -18,7 +18,7 @@ export class OneDriveCodeModal extends Modal {
 		contentEl.createEl('h2', { text: t('onedrive.modal.title') });
 		contentEl.createEl('p', { text: t('onedrive.modal.instructions') });
 
-		contentEl.createEl('div', {
+		contentEl.createDiv({
 			text: this.info.userCode,
 			cls: 'diff-sync-device-code',
 		});

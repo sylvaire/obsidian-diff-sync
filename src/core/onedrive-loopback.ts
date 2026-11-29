@@ -24,7 +24,7 @@ export class OneDriveLoopback {
 		null;
 	private result: LoopbackCode | null = null;
 	private failure: Error | null = null;
-	private timer: ReturnType<typeof setTimeout> | null = null;
+	private timer: number | null = null;
 	private closed = false;
 
 	private constructor(private readonly server: Server) {
@@ -59,7 +59,7 @@ export class OneDriveLoopback {
 		}
 		return new Promise<LoopbackCode>((resolve, reject) => {
 			this.waiter = { resolve, reject };
-			this.timer = setTimeout(() => {
+			this.timer = window.setTimeout(() => {
 				this.fail(
 					new OneDriveAuthError(t('onedrive.error.redirectTimeout'), 'redirect_timeout'),
 				);
@@ -110,7 +110,7 @@ export class OneDriveLoopback {
 			this.fail(
 				new OneDriveAuthError(t('onedrive.error.redirectFailed', { detail: description }), error),
 			);
-			setTimeout(() => this.close(), 0);
+			window.setTimeout(() => this.close(), 0);
 			return;
 		}
 
@@ -126,13 +126,13 @@ export class OneDriveLoopback {
 			this.fail(
 				new OneDriveAuthError(t('onedrive.error.redirectMissingCode'), 'missing_code'),
 			);
-			setTimeout(() => this.close(), 0);
+			window.setTimeout(() => this.close(), 0);
 			return;
 		}
 
 		this.sendHtml(res, 200, t('onedrive.redirect.successTitle'), t('onedrive.redirect.successBody'));
 		this.settle({ code, state });
-		setTimeout(() => this.close(), 0);
+		window.setTimeout(() => this.close(), 0);
 	}
 
 	private settle(value: LoopbackCode): void {
@@ -153,7 +153,7 @@ export class OneDriveLoopback {
 
 	private clearTimer(): void {
 		if (!this.timer) return;
-		clearTimeout(this.timer);
+		window.clearTimeout(this.timer);
 		this.timer = null;
 	}
 
@@ -172,7 +172,7 @@ small{color:#999}
 </style>
 </head>
 <body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(body)}</p><p><small>Diff Sync · OneDrive</small></p></main>
-<script>setTimeout(function(){try{window.close()}catch(e){}},1200)</script>
+<script>window.setTimeout(function(){try{window.close()}catch(e){}},1200)</script>
 </body></html>`;
 		res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' });
 		res.end(html);

@@ -28,6 +28,11 @@ import {
 const enc = (text) => new TextEncoder().encode(text);
 const dec = (bytes) => new TextDecoder().decode(bytes);
 
+// Core uses browser globals (window.crypto / window.setTimeout) so Obsidian's
+// reviewer does not flag bare timers or globalThis. Node provides the same
+// APIs; alias window to the global object for these tests.
+if (typeof window === 'undefined') globalThis.window = globalThis;
+
 class MemoryVault {
 	constructor() {
 		this.files = new Map();

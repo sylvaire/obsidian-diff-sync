@@ -1,5 +1,7 @@
 /** Vault-relative path helpers (always '/'-separated). */
 
+const PATH_FORBIDDEN_CHARS = '<>:"/\\|?*';
+
 export function normalizePath(path: string): string {
 	return path
 		.replace(/\\/g, '/')
@@ -33,10 +35,15 @@ export function joinPath(...parts: readonly string[]): string {
 
 /** Make a string safe as a single path segment on every platform. */
 export function sanitizeSegment(input: string): string {
+	let sanitized = '';
+	for (const character of input) {
+		sanitized +=
+			character.charCodeAt(0) < 0x20 || PATH_FORBIDDEN_CHARS.includes(character)
+				? '-'
+				: character;
+	}
 	return (
-		input
-			// eslint-disable-next-line no-control-regex -- Control characters are invalid in portable filenames.
-			.replace(/[\u0000-\u001f<>:"/\\|?*]/g, '-')
+		sanitized
 			.replace(/\s+/g, ' ')
 			.trim()
 			.replace(/[. ]+$/, '')

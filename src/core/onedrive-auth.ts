@@ -343,7 +343,7 @@ function base64Url(bytes: Uint8Array): string {
 
 function randomBytes(length: number): Uint8Array {
 	const bytes = new Uint8Array(length);
-	globalThis.crypto.getRandomValues(bytes);
+	window.crypto.getRandomValues(bytes);
 	return bytes;
 }
 

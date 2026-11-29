@@ -1,6 +1,6 @@
 {
   "name": "obsidian-diff-sync",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Content-defined-chunk differential sync for Obsidian over WebDAV and OneDrive",
   "author": "sun xiao",
   "repository": "github:sylvaire/obsidian-diff-sync",
